@@ -1,0 +1,680 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
+local player = Players.LocalPlayer
+local mouse = player:GetMouse()
+
+-- Settings
+local aimlockSettings = {
+    enabled = false,
+    fov = 300,
+    maxDistance = math.huge,
+    hitPart = "HumanoidRootPart",
+    fovVisible = true,
+    selectedTarget = nil,
+    selectedTargetPart = nil,
+    dbEquipped = false,
+    currentHighlight = nil,
+    kickDetected = false,
+    lastFireTime = 0,
+    fireCooldown = 0.5,
+    lastEquipAttempt = 0,
+    equipCooldown = 1.5,
+    lastFFCheckTime = 0,
+    ffCheckCooldown = 0.2,
+    safetyDelay = 0.5,
+    targetSpawnTime = 0
+}
+
+-- Create/recreate FOV circle GUI
+local screenGui, fovCircle, statusLabel
+local function createFovGui()
+    if screenGui then pcall(function() screenGui:Destroy() end) end
+    screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "FOVGui"
+    screenGui.ResetOnSpawn = false
+    pcall(function() screenGui.Parent = player:WaitForChild("PlayerGui", 10) end)
+    
+    fovCircle = Instance.new("Frame")
+    fovCircle.Size = UDim2.new(0, aimlockSettings.fov * 2, 0, aimlockSettings.fov * 2)
+    fovCircle.Position = UDim2.new(0, mouse.X - aimlockSettings.fov, 0, mouse.Y - aimlockSettings.fov)
+    fovCircle.BackgroundTransparency = 0.85
+    fovCircle.BackgroundColor3 = Color3.new(1, 0, 0)
+    fovCircle.BorderSizePixel = 2
+    fovCircle.BorderColor3 = Color3.new(1, 1, 1)
+    fovCircle.ZIndex = 10
+    fovCircle.Visible = aimlockSettings.fovVisible
+    fovCircle.Parent = screenGui
+    
+    local uiCorner = Instance.new("UICorner")
+    uiCorner.CornerRadius = UDim.new(0.5, 0)
+    uiCorner.Parent = fovCircle
+    
+    statusLabel = Instance.new("TextLabel")
+    statusLabel.Size = UDim2.new(0, 300, 0, 60)
+    statusLabel.Position = UDim2.new(0.5, -150, 0, 10)
+    statusLabel.BackgroundTransparency = 0.5
+    statusLabel.BackgroundColor3 = Color3.new(0, 0, 0)
+    statusLabel.TextColor3 = Color3.new(1, 1, 1)
+    statusLabel.TextSize = 16
+    statusLabel.Font = Enum.Font.SourceSansBold
+    statusLabel.Text = "Aimlock: OFF"
+    statusLabel.TextWrapped = true
+    statusLabel.Parent = screenGui
+    
+    local uiCorner2 = Instance.new("UICorner")
+    uiCorner2.CornerRadius = UDim.new(0, 8)
+    uiCorner2.Parent = statusLabel
+end
+
+-- Configuration GUI
+local function createConfigGui()
+    local configGui = Instance.new("ScreenGui")
+    configGui.Name = "AimlockConfigGui"
+    configGui.ResetOnSpawn = false
+    configGui.Parent = player:WaitForChild("PlayerGui", 10)
+    
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 300, 0, 400)
+    frame.Position = UDim2.new(0, 10, 0, 100)
+    frame.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1)
+    frame.BackgroundTransparency = 0.3
+    frame.Parent = configGui
+    frame.Active = true
+    frame.Draggable = true
+    
+    local uiCorner = Instance.new("UICorner")
+    uiCorner.CornerRadius = UDim.new(0, 8)
+    uiCorner.Parent = frame
+    
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 30)
+    title.Position = UDim2.new(0, 0, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "Aimlock Configuration"
+    title.TextColor3 = Color3.new(1, 1, 1)
+    title.TextSize = 18
+    title.Font = Enum.Font.SourceSansBold
+    title.Parent = frame
+    
+    local yOffset = 40
+    local function createToggle(name, default, callback)
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.new(0, 100, 0, 30)
+        label.Position = UDim2.new(0, 10, 0, yOffset)
+        label.BackgroundTransparency = 1
+        label.Text = name
+        label.TextColor3 = Color3.new(1, 1, 1)
+        label.TextSize = 14
+        label.Parent = frame
+        
+        local button = Instance.new("TextButton")
+        button.Size = UDim2.new(0, 50, 0, 30)
+        button.Position = UDim2.new(0, 120, 0, yOffset)
+        button.BackgroundColor3 = default and Color3.new(0, 1, 0) or Color3.new(1, 0, 0)
+        button.Text = default and "ON" or "OFF"
+        button.TextColor3 = Color3.new(1, 1, 1)
+        button.TextSize = 14
+        button.Parent = frame
+        
+        local uiCornerBtn = Instance.new("UICorner")
+        uiCornerBtn.CornerRadius = UDim.new(0, 4)
+        uiCornerBtn.Parent = button
+        
+        button.MouseButton1Click:Connect(function()
+            default = not default
+            button.Text = default and "ON" or "OFF"
+            button.BackgroundColor3 = default and Color3.new(0, 1, 0) or Color3.new(1, 0, 0)
+            callback(default)
+        end)
+        
+        yOffset = yOffset + 40
+    end
+    
+    local function createTextBox(name, default, callback)
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.new(0, 100, 0, 30)
+        label.Position = UDim2.new(0, 10, 0, yOffset)
+        label.BackgroundTransparency = 1
+        label.Text = name
+        label.TextColor3 = Color3.new(1, 1, 1)
+        label.TextSize = 14
+        label.Parent = frame
+        
+        local textBox = Instance.new("TextBox")
+        textBox.Size = UDim2.new(0, 150, 0, 30)
+        textBox.Position = UDim2.new(0, 120, 0, yOffset)
+        textBox.BackgroundColor3 = Color3.new(0.2, 0.2, 0.2)
+        textBox.TextColor3 = Color3.new(1, 1, 1)
+        textBox.Text = tostring(default)
+        textBox.TextSize = 14
+        textBox.Parent = frame
+        
+        local uiCornerBox = Instance.new("UICorner")
+        uiCornerBox.CornerRadius = UDim.new(0, 4)
+        uiCornerBox.Parent = textBox
+        
+        textBox.FocusLost:Connect(function(enterPressed)
+            if enterPressed then
+                local value = tonumber(textBox.Text) or default
+                textBox.Text = tostring(value)
+                callback(value)
+            end
+        end)
+        
+        yOffset = yOffset + 40
+    end
+    
+    local function createDropdown(name, options, default, callback)
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.new(0, 100, 0, 30)
+        label.Position = UDim2.new(0, 10, 0, yOffset)
+        label.BackgroundTransparency = 1
+        label.Text = name
+        label.TextColor3 = Color3.new(1, 1, 1)
+        label.TextSize = 14
+        label.Parent = frame
+        
+        local dropdown = Instance.new("TextButton")
+        dropdown.Size = UDim2.new(0, 150, 0, 30)
+        dropdown.Position = UDim2.new(0, 120, 0, yOffset)
+        dropdown.BackgroundColor3 = Color3.new(0.2, 0.2, 0.2)
+        dropdown.Text = default
+        dropdown.TextColor3 = Color3.new(1, 1, 1)
+        dropdown.TextSize = 14
+        dropdown.Parent = frame
+        
+        local uiCornerDrop = Instance.new("UICorner")
+        uiCornerDrop.CornerRadius = UDim.new(0, 4)
+        uiCornerDrop.Parent = dropdown
+        
+        local dropdownFrame = Instance.new("Frame")
+        dropdownFrame.Size = UDim2.new(0, 150, 0, #options * 30)
+        dropdownFrame.Position = UDim2.new(0, 120, 0, yOffset + 30)
+        dropdownFrame.BackgroundColor3 = Color3.new(0.2, 0.2, 0.2)
+        dropdownFrame.Visible = false
+        dropdownFrame.Parent = frame
+        
+        local uiCornerDropFrame = Instance.new("UICorner")
+        uiCornerDropFrame.CornerRadius = UDim.new(0, 4)
+        uiCornerDropFrame.Parent = dropdownFrame
+        
+        for i, option in ipairs(options) do
+            local optionButton = Instance.new("TextButton")
+            optionButton.Size = UDim2.new(1, 0, 0, 30)
+            optionButton.Position = UDim2.new(0, 0, 0, (i-1) * 30)
+            optionButton.BackgroundTransparency = 1
+            optionButton.Text = option
+            optionButton.TextColor3 = Color3.new(1, 1, 1)
+            optionButton.TextSize = 14
+            optionButton.Parent = dropdownFrame
+            
+            optionButton.MouseButton1Click:Connect(function()
+                dropdown.Text = option
+                dropdownFrame.Visible = false
+                callback(option)
+            end)
+        end
+        
+        dropdown.MouseButton1Click:Connect(function()
+            dropdownFrame.Visible = not dropdownFrame.Visible
+        end)
+        
+        yOffset = yOffset + 40
+    end
+    
+    createToggle("Aimlock Enabled", aimlockSettings.enabled, function(value)
+        aimlockSettings.enabled = value
+        updateStatus("Aimlock: " .. (value and "ON" or "OFF"), value and Color3.new(0, 1, 0) or Color3.new(0.7, 0.7, 0.7))
+    end)
+    
+    createToggle("FOV Circle Visible", aimlockSettings.fovVisible, function(value)
+        aimlockSettings.fovVisible = value
+        if fovCircle then fovCircle.Visible = value end
+    end)
+    
+    createTextBox("FOV Radius", aimlockSettings.fov, function(value)
+        aimlockSettings.fov = math.max(10, value)
+        if fovCircle then
+            fovCircle.Size = UDim2.new(0, aimlockSettings.fov * 2, 0, aimlockSettings.fov * 2)
+        end
+    end)
+    
+    createTextBox("Fire Cooldown", aimlockSettings.fireCooldown, function(value)
+        aimlockSettings.fireCooldown = math.max(0.1, value)
+    end)
+    
+    createTextBox("Safety Delay", aimlockSettings.safetyDelay, function(value)
+        aimlockSettings.safetyDelay = math.max(0, value)
+    end)
+    
+    createDropdown("Hit Part", {"Head", "HumanoidRootPart", "Torso"}, aimlockSettings.hitPart, function(value)
+        aimlockSettings.hitPart = value
+    end)
+end
+
+-- Update status display
+local function updateStatus(text, color)
+    if statusLabel then
+        statusLabel.Text = text
+        statusLabel.TextColor3 = color or Color3.new(1, 1, 1)
+    end
+end
+
+-- Show notification
+local function notifyLock(target, hasFF)
+    pcall(function()
+        local text
+        if not target or not target.Parent then
+            text = "No target"
+        elseif hasFF then
+            text = "Locked: " .. target.Parent.Name .. " [FORCEFIELD - SAFE MODE]"
+        else
+            text = "Locked: " .. target.Parent.Name .. " [READY]"
+        end
+        StarterGui:SetCore("SendNotification", {
+            Title = "DB Sniper - Safe Mode",
+            Text = text,
+            Duration = 2.5
+        })
+        print("[SAFE MODE] " .. text)
+    end)
+end
+
+-- Update FOV circle position
+local function updateFovCircle()
+    if aimlockSettings.fovVisible and fovCircle then
+        pcall(function()
+            fovCircle.Position = UDim2.new(0, mouse.X - aimlockSettings.fov, 0, mouse.Y - aimlockSettings.fov)
+        end)
+    end
+end
+
+-- Add/remove highlight effect
+local function updateHighlight(target, hasFF)
+    if aimlockSettings.currentHighlight then
+        pcall(function() aimlockSettings.currentHighlight:Destroy() end)
+        aimlockSettings.currentHighlight = nil
+    end
+    if target and target.Parent then
+        pcall(function()
+            local highlight = Instance.new("Highlight")
+            highlight.Name = "TargetHighlight"
+            highlight.FillColor = hasFF and Color3.new(1, 0, 0) or Color3.new(0, 1, 0)
+            highlight.OutlineColor = Color3.new(1, 1, 1)
+            highlight.FillTransparency = 0.5
+            highlight.OutlineTransparency = 0
+            highlight.Adornee = target.Parent
+            highlight.Parent = target.Parent
+            aimlockSettings.currentHighlight = highlight
+        end)
+    end
+end
+
+-- Check if DB is equipped
+local function checkDBEquipped()
+    if not player.Character then return false end
+    local success, result = pcall(function()
+        for _, child in pairs(player.Character:GetChildren()) do
+            if child:IsA("Tool") and child.Name == "[DoubleBarrel]" then
+                return true
+            end
+        end
+        return false
+    end)
+    return success and result
+end
+
+-- Auto-equip [DoubleBarrel]
+local function autoEquipDB()
+    if not player.Character or not player.Backpack then return false end
+    local maxRetries = 1
+    for i = 1, maxRetries do
+        local success, result = pcall(function()
+            local dbTool = player.Backpack:FindFirstChild("[DoubleBarrel]")
+            if dbTool then
+                dbTool.Parent = player.Character
+                print("[SAFE MODE] Equipped [DoubleBarrel]")
+                return true
+            end
+            return false
+        end)
+        if success and result then return true end
+        task.wait(0.15)
+    end
+    return false
+end
+
+-- ForceField detection
+local function hasForceField(target)
+    if not target or not target.Parent then
+        print("[SAFE MODE] Invalid target - BLOCKING")
+        return true
+    end
+    local hasFF = false
+    pcall(function()
+        local character = target.Parent
+        if character:FindFirstChildOfClass("ForceField") or character:FindFirstChild("ForceField") then
+            hasFF = true
+        end
+    end)
+    if hasFF then print("[SAFE MODE] ForceField detected - BLOCKING FIRE") end
+    return hasFF
+end
+
+-- Check safety delay
+local function isSafeToFire()
+    local currentTime = tick()
+    local timeSinceSpawn = currentTime - aimlockSettings.targetSpawnTime
+    if timeSinceSpawn < aimlockSettings.safetyDelay then
+        print("[SAFE MODE] Waiting for safety delay (" .. math.floor((aimlockSettings.safetyDelay - timeSinceSpawn) * 10) / 10 .. "s remaining)")
+        return false
+    end
+    return true
+end
+
+-- Validate target
+local function validateTarget()
+    if not aimlockSettings.selectedTargetPart then return false, "No target part" end
+    if not aimlockSettings.selectedTargetPart.Parent then return false, "Target part has no parent" end
+    local character = aimlockSettings.selectedTargetPart.Parent
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return false, "No humanoid found" end
+    if humanoid.Health <= 0 then return false, "Target is dead" end
+    return true, "Valid"
+end
+
+-- Get nearest target
+local function getNearestTarget()
+    local closest, closestScreenDist = nil, aimlockSettings.fov
+    local mousePos = UserInputService:GetMouseLocation()
+    if not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then return nil end
+    pcall(function()
+        for _, targetPlayer in pairs(Players:GetPlayers()) do
+            if targetPlayer ~= player and targetPlayer.Character and targetPlayer.Character:FindFirstChild(aimlockSettings.hitPart) then
+                local targetPart = targetPlayer.Character[aimlockSettings.hitPart]
+                local screenPos = workspace.CurrentCamera:WorldToViewportPoint(targetPart.Position)
+                local screenDistance = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+                if screenDistance < closestScreenDist then
+                    closest = targetPlayer
+                    closestScreenDist = screenDistance
+                end
+            end
+        end
+    end)
+    return closest
+end
+
+-- Fire function
+local function fireDB()
+    if not aimlockSettings.enabled or not aimlockSettings.dbEquipped or aimlockSettings.kickDetected then return end
+    local currentTime = tick()
+    if currentTime - aimlockSettings.lastFireTime < aimlockSettings.fireCooldown then return end
+    local isValid, reason = validateTarget()
+    if not isValid then return end
+    local Target = aimlockSettings.selectedTargetPart
+    if not isSafeToFire() or hasForceField(Target) then
+        updateStatus("WAITING: ForceField Detected", Color3.new(1, 0, 0))
+        return
+    end
+    if not Target.Parent or not Target.Parent:IsA("Model") then return end
+    local mainEvent = ReplicatedStorage:FindFirstChild("MainEvent")
+    if not mainEvent then return end
+    print("[SAFE MODE] Firing at " .. Target.Parent.Name)
+    updateStatus("FIRING at " .. Target.Parent.Name, Color3.new(0, 1, 0))
+    local args = {
+        [1] = "Shoot",
+        [2] = {
+            [1] = {
+                [1] = { Normal = Target.Position, Instance = Target, Position = Target.Position },
+                [2] = { Normal = Target.Position, Instance = Target, Position = Target.Position },
+                [3] = { Normal = Target.Position, Instance = Target, Position = Target.Position },
+                [4] = { Normal = Target.Position, Instance = Target, Position = Target.Position },
+                [5] = { Normal = Target.Position, Instance = Target, Position = Target.Position }
+            },
+            [2] = {
+                [1] = { thePart = Target, theOffset = Vector3.new(0, 0, 0) },
+                [2] = { thePart = Target, theOffset = Vector3.new(0, 0, 0) },
+                [3] = { thePart = Target, theOffset = Vector3.new(0, 0, 0) },
+                [4] = { thePart = Target, theOffset = Vector3.new(0, 0, 0) },
+                [5] = { thePart = Target, theOffset = Vector3.new(0, 0, 0) }
+            },
+            [3] = player.Character.HumanoidRootPart.Position,
+            [4] = player.Character.HumanoidRootPart.Position,
+            [5] = workspace:GetServerTimeNow()
+        }
+    }
+    local success, err = pcall(function() mainEvent:FireServer(unpack(args)) end)
+    if success then
+        aimlockSettings.lastFireTime = currentTime
+        print("[SAFE MODE] Fire successful")
+    else
+        warn("[SAFE MODE] Fire failed: " .. tostring(err))
+    end
+end
+
+-- Kick detection
+local function setupKickDetection()
+    pcall(function()
+        local mt = getrawmetatable(game)
+        local oldNamecall = mt.__namecall
+        setreadonly(mt, false)
+        mt.__namecall = function(self, ...)
+            local args = {...}
+            local method = getnamecallmethod()
+            if self == player and method == "Kick" then
+                aimlockSettings.kickDetected = true
+                warn("[SAFE MODE] Kick attempt detected: " .. tostring(args[1]))
+                aimlockSettings.enabled = false
+                updateStatus("KICKED - Script Disabled", Color3.new(1, 0, 0))
+                return
+            end
+            return oldNamecall(self, ...)
+        end
+        setreadonly(mt, true)
+        print("[SAFE MODE] Anti-kick protection enabled")
+    end)
+end
+
+-- Update target part
+local function updateTargetPart()
+    if not aimlockSettings.selectedTarget then return false end
+    local targetExists = false
+    for _, p in pairs(Players:GetPlayers()) do
+        if p == aimlockSettings.selectedTarget then
+            targetExists = true
+            break
+        end
+    end
+    if not targetExists then
+        print("[SAFE MODE] Target left game")
+        aimlockSettings.selectedTarget = nil
+        aimlockSettings.selectedTargetPart = nil
+        updateHighlight(nil)
+        return false
+    end
+    if aimlockSettings.selectedTarget.Character and aimlockSettings.selectedTarget.Character:FindFirstChild(aimlockSettings.hitPart) then
+        local oldPart = aimlockSettings.selectedTargetPart
+        aimlockSettings.selectedTargetPart = aimlockSettings.selectedTarget.Character[aimlockSettings.hitPart]
+        if oldPart ~= aimlockSettings.selectedTargetPart then
+            aimlockSettings.targetSpawnTime = tick()
+            print("[SAFE MODE] Target respawned, safety delay activated")
+        end
+        return true
+    else
+        aimlockSettings.selectedTargetPart = nil
+        return false
+    end
+end
+
+-- Handle player respawn
+player.CharacterAdded:Connect(function(character)
+    pcall(function()
+        print("[SAFE MODE] Player respawned")
+        createFovGui()
+        aimlockSettings.dbEquipped = false
+        if updateTargetPart() then
+            local hasFF = hasForceField(aimlockSettings.selectedTargetPart)
+            updateHighlight(aimlockSettings.selectedTargetPart, hasFF)
+            notifyLock(aimlockSettings.selectedTargetPart, hasFF)
+            if aimlockSettings.enabled then
+                task.wait(0.3)
+                local currentTime = tick()
+                if currentTime - aimlockSettings.lastEquipAttempt >= aimlockSettings.equipCooldown then
+                    if autoEquipDB() then
+                        aimlockSettings.dbEquipped = true
+                        aimlockSettings.lastEquipAttempt = currentTime
+                    end
+                end
+            end
+        end
+        character.ChildAdded:Connect(function(child)
+            if child:IsA("Tool") and child.Name == "[DoubleBarrel]" then
+                aimlockSettings.dbEquipped = true
+                print("[SAFE MODE] DB equipped")
+            end
+        end)
+        character.ChildRemoved:Connect(function(child)
+            if child:IsA("Tool") and child.Name == "[DoubleBarrel]" then
+                aimlockSettings.dbEquipped = false
+                print("[SAFE MODE] DB unequipped")
+                if aimlockSettings.enabled and aimlockSettings.selectedTargetPart then
+                    local currentTime = tick()
+                    if currentTime - aimlockSettings.lastEquipAttempt >= aimlockSettings.equipCooldown then
+                        task.wait(0.2)
+                        if autoEquipDB() then
+                            aimlockSettings.dbEquipped = true
+                            aimlockSettings.lastEquipAttempt = currentTime
+                        end
+                    end
+                end
+            end
+        end)
+    end)
+end)
+
+-- Track target respawns
+local function setupTargetCharacterTracking()
+    for _, targetPlayer in pairs(Players:GetPlayers()) do
+        if targetPlayer ~= player then
+            targetPlayer.CharacterAdded:Connect(function(character)
+                if aimlockSettings.selectedTarget == targetPlayer then
+                    print("[SAFE MODE] Target " .. targetPlayer.Name .. " respawned")
+                    task.wait(0.2)
+                    if updateTargetPart() then
+                        aimlockSettings.targetSpawnTime = tick()
+                        local hasFF = hasForceField(aimlockSettings.selectedTargetPart)
+                        updateHighlight(aimlockSettings.selectedTargetPart, hasFF)
+                        notifyLock(aimlockSettings.selectedTargetPart, hasFF)
+                    end
+                end
+            end)
+        end
+    end
+    Players.PlayerAdded:Connect(function(newPlayer)
+        newPlayer.CharacterAdded:Connect(function(character)
+            if aimlockSettings.selectedTarget == newPlayer then
+                task.wait(0.2)
+                if updateTargetPart() then
+                    aimlockSettings.targetSpawnTime = tick()
+                    local hasFF = hasForceField(aimlockSettings.selectedTargetPart)
+                    updateHighlight(aimlockSettings.selectedTargetPart, hasFF)
+                    notifyLock(aimlockSettings.selectedTargetPart, hasFF)
+                end
+            end
+        end)
+    end)
+end
+
+-- Initial setup
+pcall(function()
+    createFovGui()
+    createConfigGui()
+    setupKickDetection()
+    setupTargetCharacterTracking()
+    print("[SAFE MODE] Script loaded - OPTIMIZED WITH CONFIG GUI")
+end)
+
+-- Input handling
+UserInputService.InputBegan:Connect(function(input)
+    pcall(function()
+        if input.KeyCode == Enum.KeyCode.E then
+            aimlockSettings.enabled = not aimlockSettings.enabled
+            aimlockSettings.kickDetected = false
+            if aimlockSettings.enabled then
+                aimlockSettings.selectedTarget = getNearestTarget()
+                updateTargetPart()
+                if aimlockSettings.selectedTargetPart then
+                    aimlockSettings.targetSpawnTime = tick()
+                    local hasFF = hasForceField(aimlockSettings.selectedTargetPart)
+                    updateHighlight(aimlockSettings.selectedTargetPart, hasFF)
+                    notifyLock(aimlockSettings.selectedTargetPart, hasFF)
+                    updateStatus("LOCKED: " .. aimlockSettings.selectedTarget.Name .. (hasFF and " [FF]" or " [OK]"), hasFF and Color3.new(1, 0, 0) or Color3.new(0, 1, 0))
+                    local currentTime = tick()
+                    if currentTime - aimlockSettings.lastEquipAttempt >= aimlockSettings.equipCooldown then
+                        if autoEquipDB() then
+                            aimlockSettings.dbEquipped = true
+                            aimlockSettings.lastEquipAttempt = currentTime
+                        end
+                    end
+                else
+                    aimlockSettings.enabled = false
+                    aimlockSettings.selectedTarget = nil
+                    updateStatus("No target found", Color3.new(1, 0, 0))
+                end
+            else
+                updateStatus("Aimlock: OFF", Color3.new(0.7, 0.7, 0.7))
+                updateHighlight(nil)
+            end
+        elseif input.KeyCode == Enum.KeyCode.F then
+            aimlockSettings.fovVisible = not aimlockSettings.fovVisible
+            if fovCircle then fovCircle.Visible = aimlockSettings.fovVisible end
+        end
+    end)
+end)
+
+-- Main update loop
+RunService.Heartbeat:Connect(function()
+    pcall(function()
+        aimlockSettings.dbEquipped = checkDBEquipped()
+        updateFovCircle()
+        if aimlockSettings.enabled and not aimlockSettings.kickDetected then
+            local hasValidTarget = updateTargetPart()
+            if hasValidTarget then
+                local currentTime = tick()
+                if currentTime - aimlockSettings.lastFFCheckTime >= aimlockSettings.ffCheckCooldown then
+                    aimlockSettings.lastFFCheckTime = currentTime
+                    local hasFF = hasForceField(aimlockSettings.selectedTargetPart)
+                    updateHighlight(aimlockSettings.selectedTargetPart, hasFF)
+                    if hasFF then
+                        updateStatus("WAITING: " .. aimlockSettings.selectedTarget.Name .. " has ForceField", Color3.new(1, 0, 0))
+                    elseif not isSafeToFire() then
+                        local timeLeft = aimlockSettings.safetyDelay - (currentTime - aimlockSettings.targetSpawnTime)
+                        updateStatus("SAFETY DELAY: " .. math.ceil(timeLeft) .. "s", Color3.new(1, 0.5, 0))
+                    else
+                        updateStatus("READY: " .. aimlockSettings.selectedTarget.Name, Color3.new(0, 1, 0))
+                    end
+                end
+                if not aimlockSettings.dbEquipped then
+                    if currentTime - aimlockSettings.lastEquipAttempt >= aimlockSettings.equipCooldown then
+                        if autoEquipDB() then
+                            aimlockSettings.dbEquipped = true
+                            aimlockSettings.lastEquipAttempt = currentTime
+                        end
+                    end
+                end
+                if aimlockSettings.dbEquipped and isSafeToFire() then
+                    fireDB()
+                end
+            else
+                updateStatus("Waiting for target respawn...", Color3.new(1, 0.5, 0))
+            end
+        end
+    end)
+end)
+
+print("[SAFE MODE] Da Hood DB Sniper - OPTIMIZED WITH CONFIG GUI")
+print("Press 'E' to lock target | 'F' to toggle FOV")
+print("Configuration GUI loaded - adjust settings in the GUI tab")
